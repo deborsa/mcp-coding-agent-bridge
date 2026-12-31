@@ -1,0 +1,16 @@
+[Unit]
+Description=MCP Coding Agent Bridge gateway socket
+After=systemd-tmpfiles-setup.service
+
+[Socket]
+FileDescriptorName=bridge
+ListenStream=/run/agent-bridge-broker/bridge.sock
+SocketUser=root
+SocketGroup=gateway
+SocketMode=0660
+DirectoryMode=0711
+Accept=no
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

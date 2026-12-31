@@ -1,0 +1,17 @@
+[Unit]
+Description=MCP Coding Agent Bridge admin socket
+After=systemd-tmpfiles-setup.service
+
+[Socket]
+FileDescriptorName=admin
+Service=agent-bridge-broker.service
+ListenStream=/run/agent-bridge-admin/admin.sock
+SocketUser=root
+SocketGroup=root
+SocketMode=0600
+DirectoryMode=0700
+Accept=no
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

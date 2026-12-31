@@ -1,0 +1,13 @@
+/target/
+
+# Local configuration and runtime data
+.env
+.env.*
+/broker.json
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+*.log
+/jobs/
+__pycache__/

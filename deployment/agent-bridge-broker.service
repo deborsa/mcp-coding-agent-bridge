@@ -1,0 +1,36 @@
+[Unit]
+Description=MCP Coding Agent Bridge broker
+Requires=agent-bridge-broker.socket agent-bridge-admin.socket
+After=agent-bridge-broker.socket agent-bridge-admin.socket
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=runner
+Group=runner
+ExecStart=/usr/local/bin/agent-bridge broker /etc/agent-bridge/broker.json
+Restart=on-failure
+RestartSec=3
+UMask=0077
+# The existing managed Codex socket lives in the host's /tmp namespace.
+PrivateTmp=no
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+InaccessiblePaths=-/home/runner/.codex/auth.json
+ReadWritePaths=/var/lib/agent-bridge /srv/workspaces/projects /srv/workspaces/standalone
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+LimitCORE=0
+MemorySwapMax=0
+MemoryMax=256M
+TasksMax=32
+
+[Install]
+WantedBy=multi-user.target

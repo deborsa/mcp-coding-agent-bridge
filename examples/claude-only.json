@@ -1,0 +1,17 @@
+{
+  "owner": "local-owner",
+  "gateway_uid": 1001,
+  "agent_uid": 1000,
+  "database": "/var/lib/agent-bridge/bridge.sqlite",
+  "projects_root": "/srv/workspaces/projects",
+  "standalone_root": "/srv/workspaces/standalone",
+  "trusted_owner_full_access": false,
+  "progress_text": false,
+  "providers": {
+    "claude": {
+      "enabled": true,
+      "binary": "/usr/local/bin/claude",
+      "jobs": "/var/lib/agent-bridge/jobs/claude"
+    }
+  }
+}
