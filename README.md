@@ -36,14 +36,9 @@ root-only administration ------------------------> broker <-> SQLite
 
 ## Quickstart with Claude Code
 
-You need a Linux host with systemd 257 or newer for this example, a signed-in Claude Code installation, and an MCP client that can launch a local stdio server. Local use requires no domain or OAuth proxy.
+[Install on Debian 13](docs/installation.md) with a fresh database and systemd 257 or newer. The walkthrough builds the binary, creates isolated accounts, configures Claude Code and checks the real broker. The owner signs in as the runner. Local use requires no domain or OAuth proxy.
 
-```sh
-git clone https://github.com/deborsa/mcp-coding-agent-bridge.git
-cd mcp-coding-agent-bridge
-```
-
-Follow the [single-provider installation](docs/installation.md) with the Claude example. Run the gateway under the configured gateway account. Call `agent_projects` with `{"agent":"claude"}` and choose an existing project. Then call `agent_send` with a fresh UUID and your project name.
+From a client running as the gateway account, call `agent_projects` with `{"agent":"claude"}`. Confirm that `demo` is listed. Then call `agent_send` with a fresh UUID and your project name.
 
 ```json
 {

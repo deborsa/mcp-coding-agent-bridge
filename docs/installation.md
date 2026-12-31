@@ -1,82 +1,164 @@
-# Install one provider
+# Install a single-provider bridge on Linux
 
-Start on a fresh machine. If an account, service or database already exists, use the [upgrade checklist](operations.md) before making changes. For an automated setup, report the detected accounts, paths and required privileges to the owner first. Leave sign-in and billing decisions to the owner.
+This walkthrough uses Debian 13, systemd 257 or newer and Claude Code. A local
+stdio client needs no domain, proxy or cloud registration with the bridge.
+Use a fresh host with a running system manager. Allow one trusted owner only.
+Read [Security](../SECURITY.md) before connecting a client.
 
-## 1. Build as an unprivileged user
+Use Bash. Run administrator blocks as root and build blocks as a normal user.
+Run each block from the repository root unless specified. Stop on any error.
+An agent performing setup should present the accounts and paths to the owner,
+leave interactive logins to them and obtain approval before billable requests.
+For an existing installation, [back up and plan the upgrade](operations.md)
+instead of using these first-install commands.
 
-Test candidates are Debian 13 and Ubuntu 26.04 with systemd. Verify the selected adapter's requirements first. The example uses separate unprivileged accounts named runner and gateway with their own groups. Never give runner sudo or privileged group membership. If either account, unit, directory or executable exists, inspect it and back it up before proceeding. Use the upgrade procedure for an existing database.
+| Role | Responsibility |
+| --- | --- |
+| Builder | Compile and test a reviewed checkout without root privileges |
+| Root | Install files, manage units and approve elevated access |
+| Runner | Own the workspace, provider login and private job state |
+| Gateway | Connect one trusted MCP client to the broker socket |
 
-As an administrator, install the build and runtime prerequisites for this Claude Code example.
+## 1. Check the host and install prerequisites (root)
 
-```sh
-apt-get update
-apt-get install build-essential pkg-config libsqlite3-dev bubblewrap socat dbus-user-session python3
+```bash
+set -eu
 systemctl --version
+test "$(systemctl --version | awk 'NR==1 {print $2}')" -ge 257
+test -d /run/systemd/system
+apt-get update
+apt-get install -y git curl ca-certificates build-essential pkg-config libsqlite3-dev bubblewrap socat dbus-user-session python3
 ```
 
-Check for systemd 257 or newer and a running system manager. Install Rust with rustfmt and Clippy as an unprivileged builder. The candidate toolchain is 1.101.0.
-Build from the reviewed source as the builder.
+## 2. Build and test (normal user)
 
-```sh
+Install [Rust with rustup](https://rustup.rs/) and open a new shell. If you already
+cloned the repository, skip the first two commands and enter that checkout.
+
+```bash
+git clone https://github.com/deborsa/mcp-coding-agent-bridge.git
+cd mcp-coding-agent-bridge
+set -eu
+rustup toolchain install 1.101.0 --profile minimal --component rustfmt,clippy
+export RUSTUP_TOOLCHAIN=1.101.0
 cargo fmt --check
-cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
 cargo build --release --locked
-python3 scripts/test-mcp.py target/release/agent-bridge
-python3 scripts/test-config.py target/release/agent-bridge
 python3 scripts/check-project.py
+python3 scripts/test-config.py target/release/agent-bridge
+python3 scripts/test-mcp.py target/release/agent-bridge
 ```
 
-The smoke test uses a simulated broker. A passing build alone cannot verify a provider login.
+The configuration test deliberately rejects invalid input. The final test
+checks a simulated broker. Neither test sends a model request.
 
-## 2. Install on a fresh host
+## 3. Create isolated accounts and install the binary (root)
 
-Check for an existing command first. Other projects also ship an executable named `agent-bridge`. If found, stop and choose a dedicated installation directory. Use its absolute path in the service, proxy, client and administrative commands. On a fresh host only, create missing accounts and directories as an administrator. Substitute actual account names in all units and paths if they differ.
+Use a trusted, reviewed build. The following block stops before installation
+if the command, accounts, groups, paths or local units already exist. Inspect
+conflicts manually. Never add either service account to privileged groups.
 
-```sh
-id runner || useradd --create-home --user-group runner
-id gateway || useradd --system --user-group --create-home gateway
-id -u runner
-id -u gateway
-loginctl enable-linger runner
-install -d -o root -g runner -m 0750 /etc/agent-bridge
-install -d -o runner -g runner -m 0700 /var/lib/agent-bridge /var/lib/agent-bridge/jobs /var/lib/agent-bridge/jobs/claude
-install -d -o runner -g runner -m 0700 /srv/workspaces/projects /srv/workspaces/standalone /srv/workspaces/projects/demo
-(
-  set -eu
-  dest=/usr/local/bin/agent-bridge
-  if command -v agent-bridge >/dev/null 2>&1 || [ -e "$dest" ] || [ -L "$dest" ]; then
-    echo "Existing agent-bridge detected. Review the installation path." >&2
+```bash
+set -eu
+for account in runner gateway; do
+  if getent passwd "$account" || getent group "$account"; then
+    echo "Existing account or group: $account" >&2
     exit 1
   fi
-  install -o root -g root -m 0755 target/release/agent-bridge "$dest"
-) || exit 1
-test -e /etc/agent-bridge/broker.json || install -o root -g runner -m 0640 examples/claude-only.json /etc/agent-bridge/broker.json
+done
+if command -v agent-bridge; then exit 1; fi
+for path in /usr/local/bin/agent-bridge /home/runner /home/gateway /etc/agent-bridge /var/lib/agent-bridge /srv/workspaces /etc/systemd/system/agent-bridge-*; do
+  if [ -e "$path" ] || [ -L "$path" ]; then echo "Already exists: $path" >&2; exit 1; fi
+done
+install -o root -g root -m 0755 target/release/agent-bridge /usr/local/bin/agent-bridge
+useradd --create-home --user-group --shell /bin/bash runner
+useradd --system --user-group --create-home --shell /usr/sbin/nologin gateway
+loginctl enable-linger runner
+install -d -o root -g runner -m 0750 /etc/agent-bridge
+install -d -o runner -g runner -m 0700 /var/lib/agent-bridge{,/jobs,/jobs/claude}
+install -d -o runner -g runner -m 0700 /srv/workspaces/{projects,standalone,projects/demo}
+runuser -u runner -- sh -c 'echo "Bridge demo project" > /srv/workspaces/projects/demo/README.md'
 ```
 
-## 3. Configure the runner
+## 4. Sign in (owner, as runner)
 
-Have the owner install and sign in to [Claude Code](providers/claude.md) as runner. Never handle their login codes. Add a sample README under demo. Set both numeric UIDs and the absolute CLI path in the JSON file. Match the unit's writable paths to the configured roots. Ensure gateway can traverse the socket directory. Use the other examples for additional providers and create each jobs directory with mode 0700.
-## 4. Start the broker
+Start a login shell with `runuser -l runner` as root. Follow the
+[official Claude Code setup](https://code.claude.com/docs/en/setup).
+For a native install, confirm these commands from the runner's home directory.
 
-Check configuration and service prerequisites. Resolve every error before enabling units.
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+command -v claude
+claude --version
+claude auth login
+claude auth status
+```
 
-```sh
-runuser -u runner -- agent-bridge config validate /etc/agent-bridge/broker.json
-runuser -u runner -- agent-bridge doctor /etc/agent-bridge/broker.json
+Expect a signed-in account. Keep login codes and credentials private.
+Check [Claude prerequisites](providers/claude.md), including file-backed
+credentials. Exit the runner shell with `exit` and return to the checkout.
+
+## 5. Generate configuration and start services (root)
+
+Set `CLAUDE_BIN` to the absolute path printed above. Keep the stable launcher
+path when the installer uses a symlink.
+
+```bash
+set -eu
+export CLAUDE_BIN=/home/runner/.local/bin/claude
+runuser -u runner -- test -x "$CLAUDE_BIN"
+python3 - <<'PY'
+import json, os, pwd
+from pathlib import Path
+config = json.loads(Path("examples/claude-only.json").read_text())
+runner = pwd.getpwnam("runner")
+config.update(agent_uid=runner.pw_uid, gateway_uid=pwd.getpwnam("gateway").pw_uid)
+config["providers"]["claude"]["binary"] = os.environ["CLAUDE_BIN"]
+os.umask(0o077)
+with open("/etc/agent-bridge/broker.json", "x") as out:
+    json.dump(config, out, indent=2)
+    out.write("\n")
+    os.fchown(out.fileno(), 0, runner.pw_gid)
+    os.fchmod(out.fileno(), 0o640)
+PY
+cfg=/etc/agent-bridge/broker.json
+runuser -u runner -- /usr/local/bin/agent-bridge config validate "$cfg"
+runuser -u runner -- /usr/local/bin/agent-bridge doctor "$cfg"
 systemd-analyze verify deployment/agent-bridge-*
-install -m 0644 deployment/agent-bridge-* /etc/systemd/system/
+install -o root -g root -m 0644 deployment/agent-bridge-* /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now agent-bridge-admin.socket agent-bridge-broker.socket agent-bridge-broker.service
-systemctl status agent-bridge-broker.socket agent-bridge-admin.socket
+for unit in agent-bridge-{admin.socket,broker.socket,broker.service}; do
+  systemctl is-active "$unit"
+done
 ```
 
-Both sockets and the broker should be active. Check with `systemctl is-active agent-bridge-{admin.socket,broker.socket,broker.service}` in Bash.
+Expect successful validation, all doctor checks marked OK and three active
+units. The broker uses its private state directory for SQLite temporary files
+under `ProtectSystem=strict`. Keep that directory writable by the runner.
 
-## 5. Connect a client
+## 6. Check the real broker (root)
 
-Configure a trusted local stdio client running as gateway with executable `/usr/local/bin/agent-bridge` and arguments `["mcp","/run/agent-bridge-broker/bridge.sock","0"]`. The zero identifies the system listener. For other users use the [authenticated proxy](remote.md). Never relax the socket permissions.
-For clients using an `mcpServers` map, use this entry under the gateway account.
+This uses the gateway account and makes a read-only project lookup. It requires
+the sample project and does not send a prompt. Expect six tools and a project
+named `demo`. Stop if the client returns an error.
+
+```bash
+set -eo pipefail
+runuser -u gateway -- timeout 30 /usr/local/bin/agent-bridge mcp /run/agent-bridge-broker/bridge.sock 0 <<'MCP'
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"setup","version":"1"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"agent_projects","arguments":{"agent":"claude","query":"demo"}}}
+MCP
+```
+
+## 7. Connect a client
+
+Run a trusted local client as gateway. For clients supporting an
+`mcpServers` map, use the following configuration. The final zero is the
+UID of the system socket listener. Keep the client unprivileged.
 
 ```json
 {
@@ -89,11 +171,38 @@ For clients using an `mcpServers` map, use this entry under the gateway account.
 }
 ```
 
-Confirm six tools, complete the [README example](../README.md), reconnect and verify the same result. Resend the identical request with the same key and check that its request ID is unchanged. Record the OS, systemd and CLI versions. Stop if the owner must approve a login or if a sandbox is unavailable.
+For remote clients see [authenticated proxy setup](remote.md). Once the owner
+approves a live turn, run the [README example](../README.md) with a fresh UUID.
+Expect a summary of the demo README. Reconnect and retrieve it with the same
+key. Resending identical input with that key should return the same request ID.
 
-## If setup fails
+## Adapt the layout
 
-- **Missing user bus** — verify the runner UID, lingering and the runner's user manager. Check that the bus socket exists under `/run/user/UID/`.
-- **Gateway permission denied** — check the client's effective UID, gateway group and socket directory traversal. Keep the listener UID at zero for the supplied system sockets.
-- **Login renewal required** — ask the owner to refresh the selected CLI session as runner. Recheck the request status before retrying.
-- **Failed first install** — disconnect clients, inspect active work, then stop and disable both sockets and the broker. Keep the database, job files and configuration for investigation. Restore backed-up units only after checking that no new work would be lost.
+- For home-based workspaces, create `/home/runner/git` and `/home/runner/scratch`
+  with mode 0700 as runner. Set `projects_root` and `standalone_root` to those
+  absolute paths and replace the two workspace paths in the service's
+  `ReadWritePaths`. Create the demo under the new projects root. Keep private
+  configuration, staging and credentials outside both roots.
+- Each direct project directory is discoverable. Use distinct names. A new
+  conversation without a project gets a separate directory under the standalone
+  root. Moving directories later can break saved provider sessions.
+- To switch providers, see [configuration](operations.md), [Codex](providers/codex.md)
+  and [Antigravity](providers/antigravity.md). Adapt the provider block,
+  executable, private jobs directory where required and the test's agent name.
+  Omit unused providers. Keep both numeric UIDs.
+
+## Troubleshooting and rollback
+
+| Symptom | Check |
+| --- | --- |
+| Missing user bus | Check `loginctl user-status runner` and `/run/user/$(id -u runner)/bus`. |
+| Broker fails to start | Read `journalctl -u agent-bridge-broker.service -n 40` locally. Check directory ownership, SQLite temporary storage and both socket units. |
+| Permission denied | Confirm the gateway UID, socket group and directory traversal. Keep the admin socket root-only. |
+| Login renewal required | Have the owner renew the session as runner. Check the existing request before resubmitting. |
+| Sandbox failure | Verify systemd, AppArmor, nested user namespaces and Bubblewrap. Never grant full access to bypass a failed sandbox. |
+
+For a failed first install, disconnect clients and check
+`/usr/local/bin/agent-bridge admin requests list` as root. After draining work,
+run `systemctl disable --now agent-bridge-admin.socket agent-bridge-broker.socket agent-bridge-broker.service`.
+Preserve state, configuration and logs for diagnosis. For upgrades follow
+[recovery guidance](operations.md).

@@ -13,6 +13,7 @@ ExecStart=/usr/local/bin/agent-bridge broker /etc/agent-bridge/broker.json
 Restart=on-failure
 RestartSec=3
 UMask=0077
+Environment=SQLITE_TMPDIR=/var/lib/agent-bridge
 # The existing managed Codex socket lives in the host's /tmp namespace.
 PrivateTmp=no
 PrivateDevices=yes
